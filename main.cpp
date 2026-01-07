@@ -10,7 +10,7 @@
 
 // Versioning
 const wchar_t APP_TITLE[] = L"Notepad Clone";
-const wchar_t VERSION_STR[] = L"1.0.1";
+const wchar_t VERSION_STR[] = L"1.0.2";
 
 // Menu Command IDs
 #define ID_FILE_NEW 1001
@@ -29,6 +29,8 @@ const wchar_t VERSION_STR[] = L"1.0.1";
 
 #define ID_FORMAT_WORDWRAP 3001
 #define ID_FORMAT_FONT 3002
+#define ID_FORMAT_FONT_INC 3003
+#define ID_FORMAT_FONT_DEC 3004
 
 #define ID_THEME_YELLOW_BLACK 4001
 #define ID_THEME_WHITE_PINK 4002
@@ -40,6 +42,8 @@ const wchar_t VERSION_STR[] = L"1.0.1";
 HWND hEdit;
 HFONT hFont = NULL;
 LOGFONT lfFont; // logical font structure
+int g_fontSizePts = 10; // Default Point Size
+
 COLORREF g_textColor = RGB(0, 0, 0);       
 COLORREF g_bkColor = RGB(255, 255, 255);   
 HBRUSH g_hbrRef = NULL;                     
@@ -57,6 +61,26 @@ void SetWindowTitle(HWND hwnd, const wchar_t* path) {
     }
     title += APP_TITLE;
     SetWindowText(hwnd, title.c_str());
+}
+
+// Helper: Update Font from Point Size
+void UpdateFontFromPoints(HWND hwnd) {
+    HDC hdc = GetDC(hwnd);
+    // Height = -MulDiv(PointSize, GetDeviceCaps(hDC, LOGPIXELSY), 72);
+    lfFont.lfHeight = -MulDiv(g_fontSizePts, GetDeviceCaps(hdc, LOGPIXELSY), 72);
+    ReleaseDC(hwnd, hdc);
+
+    if (hFont) DeleteObject(hFont);
+    hFont = CreateFontIndirect(&lfFont);
+    SendMessage(hEdit, WM_SETFONT, (WPARAM)hFont, TRUE);
+}
+
+// Helper: Initial Font
+void InitDefaultFont(HWND hwnd) {
+    GetObject(GetStockObject(DEFAULT_GUI_FONT), sizeof(LOGFONT), &lfFont);
+    wcscpy_s(lfFont.lfFaceName, L"Consolas");
+    g_fontSizePts = 11; // Default pt
+    UpdateFontFromPoints(hwnd);
 }
 
 // File Operations
@@ -90,7 +114,7 @@ void DoFileOpen(HWND hwnd) {
                     DWORD dwRead;
                     if (ReadFile(hFile, pszFileText, dwFileSize, &dwRead, NULL)) {
                         pszFileText[dwFileSize] = 0; // Null terminate
-                        SetWindowTextA(hEdit, pszFileText); // Use A version for ANSI text reading (simple)
+                        SetWindowTextA(hEdit, pszFileText);
                         wcscpy_s(szFileName, ofn.lpstrFile);
                         SetWindowTitle(hwnd, szFileName);
                     }
@@ -106,7 +130,6 @@ BOOL DoFileSave(HWND hwnd, BOOL bSaveAs) {
     if (bSaveAs || wcslen(szFileName) == 0) {
         OPENFILENAME ofn;
         wchar_t szFile[MAX_PATH] = L"";
-        
         if (wcslen(szFileName) > 0) wcscpy_s(szFile, szFileName);
 
         ZeroMemory(&ofn, sizeof(ofn));
@@ -158,15 +181,20 @@ void DoChooseFont(HWND hwnd) {
         if (hFont) DeleteObject(hFont);
         hFont = CreateFontIndirect(&lfFont);
         SendMessage(hEdit, WM_SETFONT, (WPARAM)hFont, TRUE);
+        
+        // Update pt size variable from new font height
+        HDC hdc = GetDC(hwnd);
+        // PointSize = -MulDiv(Height, 72, GetDeviceCaps(hDC, LOGPIXELSY));
+        g_fontSizePts = -MulDiv(lfFont.lfHeight, 72, GetDeviceCaps(hdc, LOGPIXELSY));
+        ReleaseDC(hwnd, hdc);
     }
 }
 
-// Helper: Initial Font
-void InitDefaultFont() {
-    GetObject(GetStockObject(DEFAULT_GUI_FONT), sizeof(LOGFONT), &lfFont);
-    lfFont.lfHeight = 20; // Slightly larger default
-    wcscpy_s(lfFont.lfFaceName, L"Consolas");
-    hFont = CreateFontIndirect(&lfFont);
+void DoFontResize(HWND hwnd, int delta) {
+    g_fontSizePts += delta;
+    if (g_fontSizePts < 6) g_fontSizePts = 6;
+    if (g_fontSizePts > 120) g_fontSizePts = 120;
+    UpdateFontFromPoints(hwnd);
 }
 
 // Helper: Theme
@@ -220,9 +248,7 @@ void ToggleWordWrap(HWND hwnd) {
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch(msg) {
         case WM_CREATE: {
-            InitDefaultFont();
-
-            // 1. Create Edit (Not Wrapped by default)
+            // 1. Create Edit
             hEdit = CreateWindowEx(
                 0, L"EDIT", NULL, 
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | 
@@ -230,7 +256,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 0, 0, 0, 0, hwnd, (HMENU)1, 
                 (HINSTANCE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE), NULL);
 
-            SendMessage(hEdit, WM_SETFONT, (WPARAM)hFont, FALSE);
+            InitDefaultFont(hwnd);
+            
             g_hbrRef = CreateSolidBrush(g_bkColor);
             SetWindowTitle(hwnd, L"");
 
@@ -238,8 +265,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             HMENU hMenu = CreateMenu();
             
             HMENU hFile = CreatePopupMenu();
-            AppendMenu(hFile, MF_STRING, ID_FILE_NEW, L"New");
-            AppendMenu(hFile, MF_STRING, ID_FILE_OPEN, L"Open...\tCtrl+O");
+            AppendMenu(hFile, MF_STRING, ID_FILE_NEW, L"New\tCtrl+N");
+            AppendMenu(hFile, MF_STRING, ID_FILE_OPEN, L"Open\tCtrl+O");
             AppendMenu(hFile, MF_STRING, ID_FILE_SAVE, L"Save\tCtrl+S");
             AppendMenu(hFile, MF_STRING, ID_FILE_SAVEAS, L"Save As...");
             AppendMenu(hFile, MF_SEPARATOR, 0, NULL);
@@ -261,6 +288,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             HMENU hFormat = CreatePopupMenu();
             AppendMenu(hFormat, MF_STRING, ID_FORMAT_WORDWRAP, L"Word Wrap");
             AppendMenu(hFormat, MF_STRING, ID_FORMAT_FONT, L"Font...");
+            AppendMenu(hFormat, MF_SEPARATOR, 0, NULL);
+            AppendMenu(hFormat, MF_STRING, ID_FORMAT_FONT_INC, L"Increase Font\tCtrl +");
+            AppendMenu(hFormat, MF_STRING, ID_FORMAT_FONT_DEC, L"Decrease Font\tCtrl -");
             AppendMenu(hMenu, MF_POPUP, (UINT_PTR)hFormat, L"Format");
 
             HMENU hTheme = CreatePopupMenu();
@@ -269,9 +299,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             AppendMenu(hTheme, MF_STRING, ID_THEME_BLACK_WHITE, L"Black/White");
             AppendMenu(hMenu, MF_POPUP, (UINT_PTR)hTheme, L"Theme");
 
-            HMENU hHelp = CreatePopupMenu();
-            AppendMenu(hHelp, MF_STRING, ID_HELP_ABOUT, L"About");
-            AppendMenu(hMenu, MF_POPUP, (UINT_PTR)hHelp, L"Help");
+            // About Item directly in Menu Bar (No Dropdown)
+            AppendMenu(hMenu, MF_STRING, ID_HELP_ABOUT, L"About");
 
             SetMenu(hwnd, hMenu);
         }
@@ -313,13 +342,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 // Format
                 case ID_FORMAT_WORDWRAP: ToggleWordWrap(hwnd); break;
                 case ID_FORMAT_FONT: DoChooseFont(hwnd); break;
+                case ID_FORMAT_FONT_INC: DoFontResize(hwnd, 2); break;
+                case ID_FORMAT_FONT_DEC: DoFontResize(hwnd, -2); break;
 
                 // Themes
                 case ID_THEME_YELLOW_BLACK: SetTheme(hwnd, RGB(0,0,0), RGB(255, 255, 0)); break;
                 case ID_THEME_WHITE_PINK: SetTheme(hwnd, RGB(255, 105, 180), RGB(255, 255, 255)); break;
                 case ID_THEME_BLACK_WHITE: SetTheme(hwnd, RGB(255, 255, 255), RGB(0, 0, 0)); break;
 
-                // Help
+                // About
                 case ID_HELP_ABOUT: {
                     std::wstring msg = L"Notepad Clone v";
                     msg += VERSION_STR;
@@ -368,25 +399,27 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
 
-    HACCEL hAccel = LoadAccelerators(hInstance, L"MAINACCEL");
+    // Accelerator Table
     // Since we don't have a resource file, we can create one manually or just rely on Ctrl+Key handling in Edit control
     // But for File Open (Ctrl+O) etc., we need an accelerator table.
     // Let's create it programmatically for simplicity.
-    ACCEL acc[7]; 
-    acc[0].fVirt = FVIRTKEY | FCONTROL; acc[0].key = 'N'; acc[0].cmd = ID_FILE_NEW;
-    acc[1].fVirt = FVIRTKEY | FCONTROL; acc[1].key = 'O'; acc[1].cmd = ID_FILE_OPEN;
-    acc[2].fVirt = FVIRTKEY | FCONTROL; acc[2].key = 'S'; acc[2].cmd = ID_FILE_SAVE;
-    acc[3].fVirt = FVIRTKEY | FCONTROL; acc[3].key = 'A'; acc[3].cmd = ID_EDIT_SELECTALL;
-    acc[4].fVirt = FVIRTKEY | FCONTROL; acc[4].key = 'Z'; acc[4].cmd = ID_EDIT_UNDO;
-    // Standard Edit keys (Ctrl+C, V, X) are often handled by the Edit control natively, 
-    // but sometimes need explicit mapping if the menu consumes them.
-    // Edit control handles them automatically if we don't intercept them differently.
+    ACCEL acc[10]; 
+    int c = 0;
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 'N'; acc[c].cmd = ID_FILE_NEW; c++;
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 'O'; acc[c].cmd = ID_FILE_OPEN; c++;
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 'S'; acc[c].cmd = ID_FILE_SAVE; c++;
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 'A'; acc[c].cmd = ID_EDIT_SELECTALL; c++;
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 'Z'; acc[c].cmd = ID_EDIT_UNDO; c++;
+    acc[c].fVirt = FVIRTKEY;            acc[c].key = VK_F5; acc[c].cmd = ID_EDIT_TIMEDATE; c++;
     
-    // We specifically want F5 for Time/Date
-    acc[5].fVirt = FVIRTKEY; acc[5].key = VK_F5; acc[5].cmd = ID_EDIT_TIMEDATE;
+    // Zoom Accelerators (Standard Plus/Minus and Numpad Plus/Minus)
+    // VK_OEM_PLUS = 0xBB, VK_OEM_MINUS = 0xBD
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 0xBB; acc[c].cmd = ID_FORMAT_FONT_INC; c++; // Ctrl +
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = 0xBD; acc[c].cmd = ID_FORMAT_FONT_DEC; c++; // Ctrl -
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = VK_ADD; acc[c].cmd = ID_FORMAT_FONT_INC; c++; // Ctrl Numpad+
+    acc[c].fVirt = FVIRTKEY | FCONTROL; acc[c].key = VK_SUBTRACT; acc[c].cmd = ID_FORMAT_FONT_DEC; c++; // Ctrl Numpad-
     
-    // Create
-    hAccel = CreateAcceleratorTable(acc, 6);
+    HACCEL hAccel = CreateAcceleratorTable(acc, c);
 
     MSG Msg;
     while(GetMessage(&Msg, NULL, 0, 0) > 0) {

@@ -1,0 +1,2 @@
+i want to make a notepad desktop application like the classic windows notepad using c++. it needs to open just like any other desktop app and be able to write and delete text. im not sure if i have the required compilers and other stuff. if you are installing, i'd prefer g++
+since g++ isnt installed,i think we have visual studio community edition so can we use the compiler attached to that
